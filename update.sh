@@ -13,6 +13,12 @@
 #   ./update.sh --check       nur prüfen (Exit-Code 10 = Update verfügbar)
 #   ./update.sh --yes         ohne Rückfrage (z. B. per Cron)
 #   ./update.sh --version 1.2.0   eine bestimmte Version installieren
+#   ./update.sh --self-update     neue Fassung dieses Skripts (update.sh.new) prüfen und übernehmen
+#
+# Sicherheit: Die Compose-Datei eines Release wird vor der Übernahme gegen feste Regeln geprüft
+# (nur die bekannten Dienste und Images, keine privilegierten Container, keine Host-Mounts usw.).
+# Eine neue Fassung dieses Skripts wird nicht automatisch ausgeführt, sondern als update.sh.new
+# abgelegt und erst mit --self-update übernommen (oder automatisch mit AUTO_SELF_UPDATE=1).
 #
 # Releases und Images sind öffentlich; ein GitHub-Konto oder Token ist nicht nötig.
 #
@@ -24,6 +30,7 @@
 #   INSTALL_DIR    Standard: Ordner dieses Skripts
 #   KEEP_BACKUPS   Anzahl aufbewahrter Update-Sicherungen (Standard: 10)
 #   HEALTH_URL     Standard: http://127.0.0.1:${WEB_PORT:-8080}/api/health/ready
+#   AUTO_SELF_UPDATE  1 = neue Fassung dieses Skripts ohne Rückfrage übernehmen (Standard: 0)
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --check) MODE=check ;;
     -y | --yes) ASSUME_YES=1 ;;
     --force) FORCE=1 ;;
+    --self-update) MODE=self-update ;;
     --version)
       [[ $# -ge 2 ]] || die "--version braucht eine Versionsnummer, z. B. --version 1.2.0"
       WANT_VERSION="$2"
@@ -79,7 +87,7 @@ conf_get() {
   [[ -f "$file" ]] || return 0
   sed -n "s/^[[:space:]]*${key}=//p" "$file" | tail -n1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//' -e 's/\r$//'
 }
-for key in GITHUB_TOKEN GHCR_USER GITHUB_REPO INSTALL_DIR KEEP_BACKUPS HEALTH_URL GITHUB_API; do
+for key in GITHUB_TOKEN GHCR_USER GITHUB_REPO INSTALL_DIR KEEP_BACKUPS HEALTH_URL GITHUB_API AUTO_SELF_UPDATE; do
   if [[ -z "${!key:-}" ]]; then
     printf -v "$key" '%s' "$(conf_get "$key" "$CONFIG_FILE")"
   fi
@@ -100,6 +108,24 @@ IMAGE_PREFIX="ghcr.io/leimi747/l-project"
 COMPOSE_FILE="$INSTALL_DIR/docker-compose.yml"
 ENV_FILE="$INSTALL_DIR/.env"
 BACKUP_ROOT="$INSTALL_DIR/backups"
+
+# --- Neue Fassung dieses Skripts übernehmen ----------------------------------------------------
+SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+if [[ "$MODE" == self-update ]]; then
+  [[ -f "$SELF.new" ]] || die "Keine neue Fassung vorhanden ($SELF.new). Sie entsteht bei einem Update, wenn sich das Skript geändert hat."
+  head -n1 "$SELF.new" | grep -q '^#!/usr/bin/env bash' || die "$SELF.new ist kein gültiges Skript."
+  if command -v diff >/dev/null 2>&1; then
+    diff -u "$SELF" "$SELF.new" | ${PAGER:-less} || true
+  fi
+  if [[ $ASSUME_YES -eq 0 ]]; then
+    [[ -t 0 ]] || die "Keine Rückfrage möglich (kein Terminal). Mit --yes ausführen."
+    read -r -p "Diese Fassung übernehmen? [j/N] " answer
+    [[ "$answer" =~ ^[jJyY]$ ]] || die "Abgebrochen."
+  fi
+  chmod 755 "$SELF.new" && mv "$SELF.new" "$SELF"
+  ok "Update-Skript übernommen."
+  exit 0
+fi
 
 # --- Voraussetzungen ---------------------------------------------------------------------------
 for cmd in docker curl jq flock sort; do
@@ -131,6 +157,11 @@ env_set() {
 POSTGRES_USER="$(env_get POSTGRES_USER)"
 POSTGRES_DB="$(env_get POSTGRES_DB)"
 [[ -n "$POSTGRES_USER" && -n "$POSTGRES_DB" ]] || die "POSTGRES_USER/POSTGRES_DB fehlen in $ENV_FILE."
+# Die Namen landen in SQL-Befehlen (Sicherung, Rollback): nur einfache Bezeichner zulassen.
+for name in "$POSTGRES_USER" "$POSTGRES_DB"; do
+  [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]] ||
+    die "Ungültiger Name '$name' für POSTGRES_USER/POSTGRES_DB in $ENV_FILE (erlaubt: Buchstaben, Ziffern, _)."
+done
 WEB_PORT="$(env_get WEB_PORT)"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${WEB_PORT:-8080}/api/health/ready}"
 
@@ -298,6 +329,34 @@ if ! IMAGE_TAG="$RELEASE_SHA" docker compose -f "$NEW_COMPOSE" --env-file "$ENV_
   die "Die neue Version braucht Anpassungen an $ENV_FILE (siehe Meldung oben und die Release-Notizen). Es wurde nichts geändert."
 fi
 
+# Sicherheitsprüfung der neuen Compose-Datei: nur die bekannten Dienste und Images, keine
+# Einstellungen, mit denen ein Container Zugriff auf den Server bekäme. So kann eine manipulierte
+# Compose-Datei im Release keinen Root-Zugang zum Server verschaffen.
+COMPOSE_POLICY='
+  def svc_ok($name; $img):
+    ($name == "postgres" and ($img | test("^postgres:[0-9][0-9a-z.-]*$")))
+    or (($name == "migrate" or $name == "api" or $name == "web")
+        and ($img | startswith("ghcr.io/leimi747/l-project-" + $name + ":")));
+  .services | to_entries[] | .key as $n | .value as $s |
+  (if svc_ok($n; ($s.image // "")) then empty else "\($n): Dienst oder Image nicht erlaubt (\($s.image // "ohne Image"))" end),
+  (if $s.build then "\($n): build nicht erlaubt" else empty end),
+  (if $s.privileged == true then "\($n): privileged" else empty end),
+  (($s.cap_add // [])[] | select(. != "NET_BIND_SERVICE" and . != "CAP_NET_BIND_SERVICE") | "\($n): cap_add \(.)"),
+  (if ($s.devices // []) | length > 0 then "\($n): devices" else empty end),
+  (["network_mode", "pid", "ipc", "userns_mode", "uts", "cgroup"][] as $k |
+     select(($s[$k] // "") | tostring | test("^(host|service:|container:)")) | "\($n): \($k) \($s[$k])"),
+  (($s.security_opt // [])[] | select(test("unconfined|no-new-privileges[:=]false")) | "\($n): security_opt \(.)"),
+  (($s.volumes // [])[] | select(.type != "volume" and .type != "tmpfs") | "\($n): Host-Mount \(.source // "?") → \(.target // "?")"),
+  (($s.volumes_from // [])[] | "\($n): volumes_from \(.)")
+'
+policy_json="$(IMAGE_TAG="$RELEASE_SHA" docker compose -f "$NEW_COMPOSE" --env-file "$ENV_FILE" --project-directory "$INSTALL_DIR" config --format json 2>/dev/null)" ||
+  die "Compose-Datei konnte nicht als JSON gelesen werden (docker compose zu alt? Mindestens 2.17)."
+violations="$(jq -r "$COMPOSE_POLICY" <<<"$policy_json")" || die "Sicherheitsprüfung der Compose-Datei fehlgeschlagen."
+if [[ -n "$violations" ]]; then
+  printf '%s\n' "$violations" | sed 's/^/  ✘ /' >&2
+  die "Die Compose-Datei von $RELEASE_TAG enthält nicht erlaubte Einstellungen (siehe oben). Es wurde nichts geändert. Bitte melden: https://github.com/$GITHUB_REPO/issues"
+fi
+
 free_kb="$(df -Pk "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)" 2>/dev/null | awk 'NR==2 {print $4}')"
 if [[ -n "$free_kb" && "$free_kb" -lt 2097152 ]]; then
   warn "Weniger als 2 GB frei für Docker. Alte Images entfernen: docker image prune -a"
@@ -424,15 +483,18 @@ docker image prune -f >/dev/null 2>&1 || true
 # Nur die letzten KEEP_BACKUPS Update-Sicherungen behalten.
 find "$BACKUP_ROOT" -maxdepth 1 -type d -name 'update-*' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -rf
 
-# Dieses Skript selbst auf den Stand des Release bringen (neue Datei + mv, damit die
-# laufende Ausführung nicht gestört wird).
-SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
-if gh_get "contents/$SELF_PATH?ref=$RELEASE_TAG" application/vnd.github.raw >"$SELF.new" 2>/dev/null &&
-  head -n1 "$SELF.new" | grep -q '^#!/usr/bin/env bash'; then
-  if ! cmp -s "$SELF" "$SELF.new"; then
-    chmod 755 "$SELF.new" && mv "$SELF.new" "$SELF" && log "Update-Skript aktualisiert."
+# Neue Fassung dieses Skripts aus dem Release holen. Sie wird nicht ausgeführt, sondern als
+# update.sh.new abgelegt; übernehmen mit --self-update (zeigt die Änderungen) oder automatisch
+# mit AUTO_SELF_UPDATE=1.
+if gh_get "contents/$SELF_PATH?ref=$RELEASE_TAG" application/vnd.github.raw >"$SELF.download" 2>/dev/null &&
+  head -n1 "$SELF.download" | grep -q '^#!/usr/bin/env bash' && ! cmp -s "$SELF" "$SELF.download"; then
+  if [[ "${AUTO_SELF_UPDATE:-0}" == 1 ]]; then
+    chmod 755 "$SELF.download" && mv "$SELF.download" "$SELF" && log "Update-Skript aktualisiert."
+  else
+    chmod 644 "$SELF.download" && mv "$SELF.download" "$SELF.new"
+    warn "Neue Fassung des Update-Skripts: $SELF.new. Prüfen und übernehmen mit: $SELF --self-update"
   fi
 fi
-rm -f "$SELF.new"
+rm -f "$SELF.download"
 
 ok "Update abgeschlossen: ${CURRENT_VERSION:-unbekannt} → $RELEASE_VERSION. Sicherung: $BACKUP_DIR"

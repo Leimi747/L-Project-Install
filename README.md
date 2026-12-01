@@ -96,13 +96,31 @@ cd /opt/l-project
 Ablauf: neuestes Release prüfen, Compose-Datei und Images laden, prüfen, ob die `.env` zur neuen
 Version passt, Datenbank sichern (`backups/update-…/db.dump`), umstellen, Health-Check. Schlägt
 etwas fehl, stellt das Skript die vorherige Version samt Datenbank wieder her. Es behält die letzten
-10 Sicherungen und aktualisiert sich selbst.
+10 Sicherungen.
+
+Hat sich das Update-Skript selbst geändert, legt es die neue Fassung als `update.sh.new` ab, ohne
+sie auszuführen. `./update.sh --self-update` zeigt die Änderungen und übernimmt sie nach Rückfrage.
+Wer das automatisch will: `AUTO_SELF_UPDATE=1` in `/opt/l-project/update.env`.
 
 Automatisch jede Nacht um 3 Uhr (`crontab -e`):
 
 ```
 0 3 * * * /opt/l-project/update.sh --yes >> /opt/l-project/backups/cron.log 2>&1
 ```
+
+## Sicherheit
+
+- `.env` wird mit `chmod 600` angelegt, alle Passwörter und Schlüssel sind zufällig.
+- PostgreSQL und API sind nur im internen Docker-Netz erreichbar, das Web standardmäßig nur auf
+  `127.0.0.1`.
+- Die Container laufen mit `no-new-privileges`; API und Migration als eigener Benutzer ohne
+  Linux-Capabilities, das Web nur mit dem Recht, Port 80 zu öffnen.
+- `update.sh` prüft die Compose-Datei jedes Release vor der Übernahme: nur die vier bekannten
+  Dienste mit ihren Images, keine privilegierten Container, keine Host-Mounts (z. B. Docker-Socket),
+  kein Host-Netzwerk. Verstößt ein Release dagegen, bricht es ab, ohne etwas zu ändern.
+- Eine neue Fassung von `update.sh` wird nie ungefragt ausgeführt (siehe [Updates](#updates)).
+- Releases sind nicht kryptografisch signiert. Wer jede Version selbst prüfen will, lässt die
+  automatischen Updates weg und schaut sich vor `./update.sh` die Änderungen des Release an.
 
 ## Datensicherung
 

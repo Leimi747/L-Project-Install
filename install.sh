@@ -134,7 +134,12 @@ PUBLIC_URL="${PUBLIC_URL%/}"
 WEB_BIND=127.0.0.1
 if [[ "$PUBLIC_URL" == http://* ]]; then
   WEB_BIND=0.0.0.0
-  warn "Adresse ohne HTTPS: Port $WEB_PORT wird auf allen Netzwerkschnittstellen geöffnet. Nur zum Testen."
+  warn "Adresse ohne HTTPS: Port $WEB_PORT wird auf ALLEN Netzwerkschnittstellen geöffnet, Passwörter gehen unverschlüsselt durchs Netz. Nur zum Testen in einem vertrauenswürdigen Netz."
+  if [[ $ASSUME_YES -eq 0 ]]; then
+    [[ -t 0 ]] || die "Ohne HTTPS nur mit Bestätigung: --yes anhängen oder eine https://-Adresse verwenden."
+    read -r -p "Trotzdem ohne HTTPS installieren? [j/N] " answer
+    [[ "$answer" =~ ^[jJyY]$ ]] || die "Abgebrochen. Mit https://-Adresse und Reverse-Proxy installieren (siehe README)."
+  fi
 fi
 
 # --- Dateien -----------------------------------------------------------------------------------

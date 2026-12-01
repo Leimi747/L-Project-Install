@@ -3,10 +3,17 @@
 # (Vorlage: deploy/.env.example).
 name: l-project
 
+# Härtung: kein Prozess darf sich nachträglich Rechte holen (setuid); API und Migration laufen
+# als User "node" ohne Linux-Capabilities, das Web (Caddy) nur mit dem Recht für Port 80.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    <<: *hardening
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
@@ -22,6 +29,8 @@ services:
   migrate:
     image: ghcr.io/leimi747/l-project-migrate:${IMAGE_TAG:-latest}
     restart: 'no'
+    <<: *hardening
+    cap_drop: [ALL]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
     depends_on:
@@ -31,6 +40,8 @@ services:
   api:
     image: ghcr.io/leimi747/l-project-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    <<: *hardening
+    cap_drop: [ALL]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       API_PORT: '3000'
@@ -77,6 +88,9 @@ services:
   web:
     image: ghcr.io/leimi747/l-project-web:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    <<: *hardening
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     # Standard: nur lokal erreichbar; ein Reverse-Proxy (z. B. Caddy) leitet die Domain hierher.
     # WEB_BIND=0.0.0.0 macht den Port von außen erreichbar (nur zum Testen, ohne HTTPS).
     ports:
