@@ -1,0 +1,89 @@
+# Produktions-Stack auf dem Server. Wird vom Deploy-Workflow nach
+# $DEPLOY_PATH/docker-compose.yml kopiert; die .env daneben legst du einmalig an
+# (Vorlage: deploy/.env.example).
+name: l-project
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: ghcr.io/leimi747/l-project-migrate:${IMAGE_TAG:-latest}
+    restart: 'no'
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: ghcr.io/leimi747/l-project-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      API_PORT: '3000'
+      PUBLIC_URL: ${PUBLIC_URL:-https://project.lienhard.app}
+      # Ersteinrichtung: fester Token (leer = zufällig im Log). Siehe docs/anmeldung.md
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      # Microsoft-Anmeldung (Entra ID); leer = nur lokale Konten. Siehe docs/anmeldung.md
+      MS_TENANT_ID: ${MS_TENANT_ID:-}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      MS_AUTO_CREATE_USERS: ${MS_AUTO_CREATE_USERS:-true}
+      # LDAP / Active Directory (optional); ohne LDAP_URL keine LDAP-Anmeldung. Siehe docs/anmeldung.md
+      # Schlüssel für verschlüsselte Einstellungen (z. B. LDAP-Passwort aus der Oberfläche); leer = aus DATABASE_URL
+      SETTINGS_SECRET: ${SETTINGS_SECRET:-}
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+      LDAP_SEARCH_BASE: ${LDAP_SEARCH_BASE:-}
+      LDAP_USER_FILTER: ${LDAP_USER_FILTER:-}
+      LDAP_STARTTLS: ${LDAP_STARTTLS:-}
+      LDAP_TLS_REJECT_UNAUTHORIZED: ${LDAP_TLS_REJECT_UNAUTHORIZED:-}
+      LDAP_CA_CERT: ${LDAP_CA_CERT:-}
+      LDAP_ATTR_EMAIL: ${LDAP_ATTR_EMAIL:-}
+      LDAP_ATTR_NAME: ${LDAP_ATTR_NAME:-}
+      LDAP_ATTR_ID: ${LDAP_ATTR_ID:-}
+      LDAP_ATTR_GROUPS: ${LDAP_ATTR_GROUPS:-}
+      LDAP_GROUP_FILTER: ${LDAP_GROUP_FILTER:-}
+      LDAP_GROUP_SEARCH_BASE: ${LDAP_GROUP_SEARCH_BASE:-}
+      LDAP_GROUP_ROLES: ${LDAP_GROUP_ROLES:-}
+      LDAP_REQUIRED_GROUPS: ${LDAP_REQUIRED_GROUPS:-}
+      LDAP_AUTO_CREATE_USERS: ${LDAP_AUTO_CREATE_USERS:-}
+      LDAP_LABEL: ${LDAP_LABEL:-}
+      # E-Mail-Benachrichtigungen (optional); ohne SMTP_HOST nur In-App. Siehe docs/methodik.md
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ghcr.io/leimi747/l-project-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # Standard: nur lokal erreichbar; ein Reverse-Proxy (z. B. Caddy) leitet die Domain hierher.
+    # WEB_BIND=0.0.0.0 macht den Port von außen erreichbar (nur zum Testen, ohne HTTPS).
+    ports:
+      - '${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
