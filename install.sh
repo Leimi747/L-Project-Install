@@ -15,6 +15,7 @@
 #   --port PORT       lokaler Port für den Reverse-Proxy (Standard: 8080)
 #   --version X.Y.Z   bestimmte Version statt der neuesten
 #   --no-start        nur Dateien anlegen, nicht starten
+#   --no-agent        Update-Dienst für Updates aus der Oberfläche nicht einrichten
 #   -y, --yes         keine Rückfragen (dann ist --url Pflicht)
 #
 # Umgebungsvariablen: GITHUB_REPO (Standard Leimi747/L-Project-Install), GITHUB_TOKEN (nur für
@@ -40,6 +41,7 @@ PUBLIC_URL=''
 WEB_PORT=8080
 WANT_VERSION=''
 START=1
+AGENT=1
 ASSUME_YES=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -54,6 +56,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --no-start) START=0 ;;
+    --no-agent) AGENT=0 ;;
     -y | --yes) ASSUME_YES=1 ;;
     -h | --help)
       usage
@@ -115,6 +118,9 @@ for f in docker-compose.yml update.sh .env.example release.env; do
     die "$f aus Release $RELEASE_TAG konnte nicht geladen werden."
 done
 grep -q '^services:' "$TMP_DIR/docker-compose.yml" || die "Geladene Compose-Datei ist ungültig."
+# Update-Dienst (ab 1.7.0; ältere Releases haben ihn nicht)
+gh_get "contents/update-agent.sh?ref=$RELEASE_TAG" application/vnd.github.raw >"$TMP_DIR/update-agent.sh" 2>/dev/null &&
+  head -n1 "$TMP_DIR/update-agent.sh" | grep -q '^#!/usr/bin/env bash' || rm -f "$TMP_DIR/update-agent.sh"
 IMAGE_TAG="$(sed -n 's/^[[:space:]]*IMAGE_TAG=//p' "$TMP_DIR/release.env" | tail -n1 | tr -d '\r"'\'' ')"
 [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || die "release.env enthält keinen gültigen IMAGE_TAG."
 ok "Version $RELEASE_VERSION"
@@ -146,6 +152,7 @@ fi
 cd "$INSTALL_DIR"
 install -m 644 "$TMP_DIR/docker-compose.yml" docker-compose.yml
 install -m 755 "$TMP_DIR/update.sh" update.sh
+[[ -f "$TMP_DIR/update-agent.sh" ]] && install -m 755 "$TMP_DIR/update-agent.sh" update-agent.sh
 install -m 644 "$TMP_DIR/.env.example" .env.example
 
 SETUP_TOKEN="$(openssl rand -hex 24)"
@@ -168,6 +175,7 @@ set_value WEB_PORT "$WEB_PORT"
 set_value WEB_BIND "$WEB_BIND"
 set_value IMAGE_TAG "$IMAGE_TAG"
 set_value APP_VERSION "$RELEASE_VERSION"
+[[ -f update-agent.sh ]] && set_value UPDATE_AGENT_TOKEN "$(openssl rand -hex 32)"
 chmod 600 .env
 umask 022
 mkdir -p backups && chmod 700 backups
@@ -178,6 +186,35 @@ if [[ $START -eq 0 ]]; then
   echo "Starten mit: cd $INSTALL_DIR && docker compose up -d"
   exit 0
 fi
+
+# --- Update-Dienst -----------------------------------------------------------------------------
+# Für Updates aus der Oberfläche läuft auf dem Server ein kleiner systemd-Dienst (update-agent.sh).
+# Ihn einzurichten braucht Root-Rechte; ohne sie bleibt ein Hinweis.
+setup_agent() {
+  [[ $AGENT -eq 1 && -f "$INSTALL_DIR/update-agent.sh" ]] || return 0
+  command -v systemctl >/dev/null 2>&1 || {
+    warn "Ohne systemd kein Update-Dienst; Updates mit ./update.sh."
+    return 0
+  }
+  local ok_agent=1
+  if [[ $EUID -eq 0 ]]; then
+    "$INSTALL_DIR/update-agent.sh" --install || ok_agent=0
+  elif command -v sudo >/dev/null 2>&1 && [[ $ASSUME_YES -eq 0 && -t 0 ]]; then
+    echo
+    echo "Für Updates aus der Oberfläche (Konfiguration → System) richte ich einen kleinen Dienst ein."
+    read -r -p "Update-Dienst jetzt einrichten (braucht sudo)? [J/n] " answer
+    if [[ ! "$answer" =~ ^[nN]$ ]]; then
+      sudo "$INSTALL_DIR/update-agent.sh" --install || ok_agent=0
+    else
+      ok_agent=0
+    fi
+  else
+    ok_agent=0
+  fi
+  [[ $ok_agent -eq 1 ]] ||
+    echo "Update-Dienst später einrichten: sudo $INSTALL_DIR/update-agent.sh --install"
+  return 0
+}
 
 # --- Start -------------------------------------------------------------------------------------
 log "Lade Images (das dauert beim ersten Mal etwas) …"
@@ -202,7 +239,8 @@ for _ in $(seq 1 60); do
     printf '%sErsteinrichtung:%s %s/setup?token=%s\n' "$C_BOLD" "$C_OFF" "$PUBLIC_URL" "$SETUP_TOKEN"
     echo "  (Der Token steht auch als SETUP_TOKEN in $INSTALL_DIR/.env.)"
     echo
-    echo "Updates:   cd $INSTALL_DIR && ./update.sh"
+    setup_agent
+    echo "Updates:   Konfiguration → System in der Oberfläche, oder: cd $INSTALL_DIR && ./update.sh"
     echo "Logs:      cd $INSTALL_DIR && docker compose logs -f api"
     [[ "$PUBLIC_URL" == https://* ]] &&
       echo "HTTPS:     Reverse-Proxy auf 127.0.0.1:$WEB_PORT einrichten (siehe README), falls noch nicht geschehen."

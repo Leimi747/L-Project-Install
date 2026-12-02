@@ -12,6 +12,8 @@ Ein GitHub-Konto oder Token ist nicht nötig.
 | -------------------- | ----------------------------------------------------------------------- |
 | `install.sh`         | Neuinstallation: Dateien laden, `.env` mit Passwörtern anlegen, starten |
 | `update.sh`          | Update auf das neueste Release mit Datenbank-Sicherung und Rollback     |
+| `update-agent.sh`    | Update-Dienst (systemd) für Updates aus der Oberfläche                  |
+| `CHANGELOG.md`       | Änderungen je Version (zeigt die Oberfläche vor einem Update an)        |
 | `docker-compose.yml` | Dienste: PostgreSQL, Migrationen, API, Web                              |
 | `.env.example`       | Vorlage für die Einstellungen                                           |
 | `release.env`        | Image-Tag dieses Release (vom Release-Workflow geschrieben)             |
@@ -38,10 +40,12 @@ Das Skript
 1. lädt Compose-Datei, `update.sh` und `.env.example` des neuesten Release nach `/opt/l-project`,
 2. legt `.env` an (zufälliges Datenbank-Passwort, `SETTINGS_SECRET`, `SETUP_TOKEN`; `chmod 600`),
 3. lädt die Images und startet alles. Die Datenbank-Migrationen laufen vor dem Start der API.
-4. Zum Schluss zeigt es den Link zur Ersteinrichtung: `https://projekte.example.com/setup?token=…`
+4. richtet nach Rückfrage (mit `sudo`) den Update-Dienst ein, siehe
+   [Updates aus der Oberfläche](#updates-aus-der-oberfläche),
+5. zeigt zum Schluss den Link zur Ersteinrichtung: `https://projekte.example.com/setup?token=…`
 
 Optionen: `--dir` (anderer Ordner), `--port` (Standard 8080), `--version 1.4.0`, `--no-start`,
-`--yes`. Alle Optionen: `bash install.sh --help`.
+`--no-agent` (ohne Update-Dienst), `--yes`. Alle Optionen: `bash install.sh --help`.
 
 **Nur ausprobieren, ohne Domain:** `bash install.sh --url http://<server-ip>:8080`. Dann ist Port
 8080 von außen erreichbar, ohne HTTPS. Für den echten Betrieb neu installieren oder `.env` anpassen
@@ -85,6 +89,35 @@ Alle Variablen mit Erklärung stehen in `.env.example`.
 
 ## Updates
 
+### Updates aus der Oberfläche
+
+Unter **Konfiguration → System** sehen Administratorinnen und Administratoren, ob es eine neue
+Version gibt, was sich ändert, und können mit **Jetzt aktualisieren** das Update starten.
+Fortschritt und Ergebnis erscheinen direkt dort.
+
+Die Anwendung selbst darf keine Container steuern. Auf dem Server läuft deshalb ein kleiner Dienst
+(`l-project-updater`, systemd), der die Anwendung alle 10 Sekunden nach einem Auftrag fragt und dann
+`./update.sh` ausführt, mit Sicherung und automatischem Rollback wie unten beschrieben. Er meldet
+sich mit dem Token `UPDATE_AGENT_TOKEN` aus der `.env` an und nimmt nur eine Versionsnummer
+entgegen. `install.sh` richtet ihn ein; nachträglich oder auf bestehenden Servern:
+
+```bash
+cd /opt/l-project
+./update.sh --yes                    # einmal auf 1.7.0 oder neuer
+./update.sh --self-update            # neue Fassung des Update-Skripts übernehmen
+curl -fsSL https://raw.githubusercontent.com/Leimi747/L-Project-Install/main/update-agent.sh \
+  -o update-agent.sh && chmod 755 update-agent.sh
+sudo ./update-agent.sh --install     # Token anlegen, API neu starten, Dienst einrichten
+```
+
+Der `curl`-Schritt ist nur beim ersten Mal nötig; danach bringt `./update.sh` neue Fassungen mit.
+
+Zustand: `./update-agent.sh --status`, Logs: `journalctl -u l-project-updater -f`. Das Protokoll
+jedes Updates liegt zusätzlich unter `backups/ui-update-….log`. Entfernen:
+`sudo ./update-agent.sh --uninstall`.
+
+### Updates auf der Kommandozeile
+
 ```bash
 cd /opt/l-project
 ./update.sh --check          # nur prüfen; Exit-Code 10 = Update verfügbar
@@ -98,8 +131,8 @@ Version passt, Datenbank sichern (`backups/update-…/db.dump`), umstellen, Heal
 etwas fehl, stellt das Skript die vorherige Version samt Datenbank wieder her. Es behält die letzten
 10 Sicherungen.
 
-Hat sich das Update-Skript selbst geändert, legt es die neue Fassung als `update.sh.new` ab, ohne
-sie auszuführen. `./update.sh --self-update` zeigt die Änderungen und übernimmt sie nach Rückfrage.
+Hat sich das Update-Skript (oder der Update-Dienst) selbst geändert, legt es die neue Fassung als
+`update.sh.new` bzw. `update-agent.sh.new` ab, ohne sie auszuführen. Die Oberfläche weist darauf hin. `./update.sh --self-update` zeigt die Änderungen und übernimmt sie nach Rückfrage.
 Wer das automatisch will: `AUTO_SELF_UPDATE=1` in `/opt/l-project/update.env`.
 
 Automatisch jede Nacht um 3 Uhr (`crontab -e`):
@@ -119,6 +152,9 @@ Automatisch jede Nacht um 3 Uhr (`crontab -e`):
   Dienste mit ihren Images, keine privilegierten Container, keine Host-Mounts (z. B. Docker-Socket),
   kein Host-Netzwerk. Verstößt ein Release dagegen, bricht es ab, ohne etwas zu ändern.
 - Eine neue Fassung von `update.sh` wird nie ungefragt ausgeführt (siehe [Updates](#updates)).
+- Die Container bekommen keinen Zugriff auf Docker. Updates aus der Oberfläche laufen über den
+  Update-Dienst auf dem Server; die Anwendung kann ihm nur sagen, welche veröffentlichte Version er
+  installieren soll. Auslösen dürfen nur Administratoren, jedes Update steht im Audit Log.
 - Releases sind nicht kryptografisch signiert. Wer jede Version selbst prüfen will, lässt die
   automatischen Updates weg und schaut sich vor `./update.sh` die Änderungen des Release an.
 

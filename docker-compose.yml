@@ -81,6 +81,10 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Updates aus der Oberfläche: Token des Update-Dienstes auf dem Server (update-agent.sh)
+      UPDATE_AGENT_TOKEN: ${UPDATE_AGENT_TOKEN:-}
+      UPDATE_REPO: ${UPDATE_REPO:-}
+      UPDATE_GITHUB_TOKEN: ${UPDATE_GITHUB_TOKEN:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

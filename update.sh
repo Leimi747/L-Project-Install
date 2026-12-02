@@ -13,7 +13,11 @@
 #   ./update.sh --check       nur prüfen (Exit-Code 10 = Update verfügbar)
 #   ./update.sh --yes         ohne Rückfrage (z. B. per Cron)
 #   ./update.sh --version 1.2.0   eine bestimmte Version installieren
-#   ./update.sh --self-update     neue Fassung dieses Skripts (update.sh.new) prüfen und übernehmen
+#   ./update.sh --self-update     neue Fassung dieses Skripts (update.sh.new) und des
+#                                 Update-Dienstes (update-agent.sh.new) prüfen und übernehmen
+#
+# Updates aus der Oberfläche (Konfiguration → System): Der Update-Dienst update-agent.sh ruft
+# dieses Skript mit --yes --version X auf. Einrichten: sudo ./update-agent.sh --install
 #
 # Sicherheit: Die Compose-Datei eines Release wird vor der Übernahme gegen feste Regeln geprüft
 # (nur die bekannten Dienste und Images, keine privilegierten Container, keine Host-Mounts usw.).
@@ -111,19 +115,32 @@ BACKUP_ROOT="$INSTALL_DIR/backups"
 
 # --- Neue Fassung dieses Skripts übernehmen ----------------------------------------------------
 SELF="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+# Update-Dienst für Updates aus der Oberfläche (update-agent.sh); wird genauso behandelt.
+AGENT="$SCRIPT_DIR/update-agent.sh"
 if [[ "$MODE" == self-update ]]; then
-  [[ -f "$SELF.new" ]] || die "Keine neue Fassung vorhanden ($SELF.new). Sie entsteht bei einem Update, wenn sich das Skript geändert hat."
-  head -n1 "$SELF.new" | grep -q '^#!/usr/bin/env bash' || die "$SELF.new ist kein gültiges Skript."
-  if command -v diff >/dev/null 2>&1; then
-    diff -u "$SELF" "$SELF.new" | ${PAGER:-less} || true
+  [[ -f "$SELF.new" || -f "$AGENT.new" ]] || die "Keine neue Fassung vorhanden ($SELF.new). Sie entsteht bei einem Update, wenn sich das Skript geändert hat."
+  for target in "$SELF" "$AGENT"; do
+    [[ -f "$target.new" ]] || continue
+    head -n1 "$target.new" | grep -q '^#!/usr/bin/env bash' || die "$target.new ist kein gültiges Skript."
+    if command -v diff >/dev/null 2>&1; then
+      if [[ -t 1 ]]; then
+        diff -u "$target" "$target.new" | ${PAGER:-less} || true
+      else
+        diff -u "$target" "$target.new" || true
+      fi
+    fi
+    if [[ $ASSUME_YES -eq 0 ]]; then
+      [[ -t 0 ]] || die "Keine Rückfrage möglich (kein Terminal). Mit --yes ausführen."
+      read -r -p "Neue Fassung von $(basename "$target") übernehmen? [j/N] " answer
+      [[ "$answer" =~ ^[jJyY]$ ]] || die "Abgebrochen."
+    fi
+    chmod 755 "$target.new" && mv "$target.new" "$target"
+    ok "$(basename "$target") übernommen."
+  done
+  if [[ -f "$AGENT" ]] && command -v systemctl >/dev/null 2>&1 &&
+    systemctl is-active --quiet l-project-updater 2>/dev/null; then
+    echo "Der Update-Dienst übernimmt die neue Fassung beim nächsten Neustart (sudo systemctl restart l-project-updater)."
   fi
-  if [[ $ASSUME_YES -eq 0 ]]; then
-    [[ -t 0 ]] || die "Keine Rückfrage möglich (kein Terminal). Mit --yes ausführen."
-    read -r -p "Diese Fassung übernehmen? [j/N] " answer
-    [[ "$answer" =~ ^[jJyY]$ ]] || die "Abgebrochen."
-  fi
-  chmod 755 "$SELF.new" && mv "$SELF.new" "$SELF"
-  ok "Update-Skript übernommen."
   exit 0
 fi
 
@@ -226,10 +243,12 @@ if release_env="$(gh_get "contents/release.env?ref=$RELEASE_TAG" application/vnd
   RELEASE_SHA="$(sed -n 's/^[[:space:]]*IMAGE_TAG=//p' <<<"$release_env" | tail -n1 | tr -d '\r"'\'' ')"
   COMPOSE_PATH="docker-compose.yml"
   SELF_PATH="update.sh"
+  AGENT_PATH="update-agent.sh"
 else
   RELEASE_SHA="$(gh_get "commits/$RELEASE_TAG" | jq -r '.sha')" || die "Commit zu $RELEASE_TAG nicht gefunden. $(gh_hint)"
   COMPOSE_PATH="deploy/docker-compose.prod.yml"
   SELF_PATH="deploy/update.sh"
+  AGENT_PATH="deploy/update-agent.sh"
 fi
 [[ "$RELEASE_SHA" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ && "$RELEASE_SHA" != null ]] ||
   die "Image-Tag zu $RELEASE_TAG nicht gefunden."
@@ -483,18 +502,31 @@ docker image prune -f >/dev/null 2>&1 || true
 # Nur die letzten KEEP_BACKUPS Update-Sicherungen behalten.
 find "$BACKUP_ROOT" -maxdepth 1 -type d -name 'update-*' | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -rf
 
-# Neue Fassung dieses Skripts aus dem Release holen. Sie wird nicht ausgeführt, sondern als
-# update.sh.new abgelegt; übernehmen mit --self-update (zeigt die Änderungen) oder automatisch
-# mit AUTO_SELF_UPDATE=1.
-if gh_get "contents/$SELF_PATH?ref=$RELEASE_TAG" application/vnd.github.raw >"$SELF.download" 2>/dev/null &&
-  head -n1 "$SELF.download" | grep -q '^#!/usr/bin/env bash' && ! cmp -s "$SELF" "$SELF.download"; then
-  if [[ "${AUTO_SELF_UPDATE:-0}" == 1 ]]; then
-    chmod 755 "$SELF.download" && mv "$SELF.download" "$SELF" && log "Update-Skript aktualisiert."
-  else
-    chmod 644 "$SELF.download" && mv "$SELF.download" "$SELF.new"
-    warn "Neue Fassung des Update-Skripts: $SELF.new. Prüfen und übernehmen mit: $SELF --self-update"
+# Neue Fassungen dieses Skripts (und des Update-Dienstes, falls eingerichtet) aus dem Release
+# holen. Sie werden nicht ausgeführt, sondern als *.new abgelegt; übernehmen mit --self-update
+# (zeigt die Änderungen) oder automatisch mit AUTO_SELF_UPDATE=1.
+fetch_script() { # LOKALE_DATEI PFAD_IM_REPO
+  local target="$1" path="$2"
+  if gh_get "contents/$path?ref=$RELEASE_TAG" application/vnd.github.raw >"$target.download" 2>/dev/null &&
+    head -n1 "$target.download" | grep -q '^#!/usr/bin/env bash' && ! cmp -s "$target" "$target.download"; then
+    if [[ "${AUTO_SELF_UPDATE:-0}" == 1 ]]; then
+      chmod 755 "$target.download" && mv "$target.download" "$target" && log "$(basename "$target") aktualisiert."
+    else
+      chmod 644 "$target.download" && mv "$target.download" "$target.new"
+      warn "Neue Fassung von $(basename "$target"): $target.new. Prüfen und übernehmen mit: $SELF --self-update"
+    fi
   fi
+  rm -f "$target.download"
+}
+fetch_script "$SELF" "$SELF_PATH"
+if [[ -f "$AGENT" ]]; then
+  fetch_script "$AGENT" "$AGENT_PATH"
+elif gh_get "contents/$AGENT_PATH?ref=$RELEASE_TAG" application/vnd.github.raw >"$AGENT.download" 2>/dev/null &&
+  head -n1 "$AGENT.download" | grep -q '^#!/usr/bin/env bash'; then
+  # Noch nicht vorhanden: ablegen (läuft erst nach "sudo ./update-agent.sh --install").
+  chmod 755 "$AGENT.download" && mv "$AGENT.download" "$AGENT"
+  log "Update-Dienst für Updates aus der Oberfläche abgelegt. Einrichten mit: sudo $AGENT --install"
 fi
-rm -f "$SELF.download"
+rm -f "$AGENT.download"
 
 ok "Update abgeschlossen: ${CURRENT_VERSION:-unbekannt} → $RELEASE_VERSION. Sicherung: $BACKUP_DIR"
