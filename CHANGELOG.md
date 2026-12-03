@@ -2,6 +2,12 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.7.2 (Dezember 2026)
+
+### Atlassian-Konto: falscher Hinweis „Rechte für Confluence fehlen noch“
+
+- Nach dem Neu-Verbinden mit den neuen Confluence-Rechten zeigte das Profil weiterhin „Rechte für Confluence fehlen noch. Bitte neu verbinden.“, obwohl alles stimmte. Der Hinweis prüft jetzt dieselben Rechte wie der Abgleich selbst.
+
 ## 1.7.1 (Dezember 2026)
 
 ### Confluence-Übertragung repariert
