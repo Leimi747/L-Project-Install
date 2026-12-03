@@ -2,6 +2,14 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.7.4 (Dezember 2026)
+
+### Atlassian-Konto: Abgleich nicht mehr fälschlich gesperrt
+
+- Einige Zeit nach dem Verbinden meldete L'Project „Dem Atlassian-Konto fehlen Rechte für Jira … Bitte neu verbinden“, obwohl die Rechte erteilt waren. Beim automatischen Erneuern der Anmeldung hat L'Project die Liste der Rechte durch eine unvollständige Antwort von Atlassian ersetzt. Die Liste aus der Anmeldung bleibt jetzt erhalten.
+- Fehlen tatsächlich Rechte, sperrt L'Project den Abgleich nicht mehr vorab. Der Hinweis auf die fehlenden Rechte erscheint nur noch, wenn Atlassian einen Zugriff ablehnt.
+- Wer die Meldung schon gesehen hat: das Atlassian-Konto im Profil einmal **neu verbinden**.
+
 ## 1.7.3 (Dezember 2026)
 
 ### Confluence: Ordner als Ablageort
