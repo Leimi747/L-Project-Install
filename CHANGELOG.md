@@ -2,6 +2,13 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.7.3 (Dezember 2026)
+
+### Confluence: Ordner als Ablageort
+
+- In den Projekteinstellungen unter **Integrationen → Confluence** kann statt einer Elternseite auch ein **Confluence-Ordner** angegeben werden (die Zahl aus der Adresse …/folder/123456). „Prüfen“ zeigt dann „Ordner: …“. Ordner gibt es nur in Confluence Cloud.
+- Wer Confluence mit dem **eigenen Atlassian-Konto** abgleicht: In der Atlassian Developer Console bei der App das Recht `read:folder:confluence` ergänzen und das Konto danach neu verbinden. Ohne dieses Recht läuft der Abgleich weiter, nur Ordner lassen sich nicht prüfen.
+
 ## 1.7.2 (Dezember 2026)
 
 ### Atlassian-Konto: falscher Hinweis „Rechte für Confluence fehlen noch“
