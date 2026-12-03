@@ -2,6 +2,13 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.7.1 (Dezember 2026)
+
+### Confluence-Übertragung repariert
+
+- Die Übertragung nach **Confluence Cloud** schlug mit „Fehler 410 … This deprecated endpoint has been removed“ fehl, weil Atlassian alte Schnittstellen abgeschaltet hat. L'Project legt Seiten in der Cloud jetzt über die neue Confluence-Schnittstelle (REST API v2) an und aktualisiert sie dort. Confluence Data Center / Server funktioniert unverändert.
+- Wer Confluence mit dem **eigenen Atlassian-Konto** abgleicht: Die Administration muss in der Atlassian Developer Console bei der App drei Rechte ergänzen (`read:space:confluence`, `read:page:confluence`, `write:page:confluence`). Danach das Atlassian-Konto in L'Project einmal neu verbinden.
+
 ## 1.7.0 (Dezember 2026)
 
 ### Updates aus der Oberfläche
