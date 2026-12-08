@@ -2,6 +2,17 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.7.5 (Dezember 2026)
+
+### Roadmap und Gantt: Namensspalte verbreitern
+
+- **Roadmap:** Lange Projektnamen werden jetzt vollständig angezeigt (umbrochen statt abgeschnitten).
+- **Roadmap und Gantt:** Die Spalte mit den Projekt- bzw. Task-Namen lässt sich verbreitern oder schmaler machen. Dazu den rechten Rand der Spaltenüberschrift („Projekt“ bzw. „Task“) mit der Maus ziehen. Die Breite bleibt in deinem Browser gespeichert. Doppelklick auf den Rand stellt die Standardbreite wieder her.
+
+### Gantt: Gelöschtes verschwindet sofort
+
+- Wird im Gantt ein Eintrag gelöscht (Task, Meilenstein, Phase, Entscheidung, Risiko oder Issue), verschwindet er sofort aus der Anzeige. Bei Entscheidungen, Risiken und Issues war bisher ein Neuladen der Seite nötig, auch nach Änderungen.
+
 ## 1.7.4 (Dezember 2026)
 
 ### Atlassian-Konto: Abgleich nicht mehr fälschlich gesperrt
