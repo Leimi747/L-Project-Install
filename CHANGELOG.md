@@ -2,6 +2,16 @@
 
 Alle Änderungen an L'Project, die neueste Version zuerst.
 
+## 1.8.0 (Dezember 2026)
+
+### Anmelden mit Sicherheitsschlüssel oder Passkey
+
+- Auf der Login-Seite gibt es den Knopf **Mit Sicherheitsschlüssel anmelden**. Damit meldest du dich ohne Passwort an: mit einem Hardware-Schlüssel (z. B. YubiKey), mit Windows Hello, Touch ID oder einem Passkey auf dem Smartphone.
+- Einen Schlüssel fügst du unter **Profil → Sicherheitsschlüssel und Passkeys** hinzu. Gib ihm einen Namen, klicke **Schlüssel hinzufügen** und berühre den Schlüssel bzw. bestätige mit Fingerabdruck oder PIN. Du kannst mehrere Schlüssel hinzufügen, umbenennen und wieder entfernen.
+- Ältere Schlüssel, die keinen Benutzernamen speichern: zuerst die E-Mail-Adresse eintragen, dann auf **Mit Sicherheitsschlüssel anmelden** klicken.
+- Passwort, Microsoft- und Firmen-Anmeldung funktionieren weiter wie bisher. Der letzte Anmeldeweg eines Kontos lässt sich nicht entfernen.
+- **Administration:** In der Benutzerverwaltung sind die Schlüssel eines Benutzers sichtbar und lassen sich entfernen, z. B. wenn einer verloren ging.
+
 ## 1.7.5 (Dezember 2026)
 
 ### Roadmap und Gantt: Namensspalte verbreitern

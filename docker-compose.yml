@@ -53,6 +53,9 @@ services:
       MS_CLIENT_ID: ${MS_CLIENT_ID:-}
       MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
       MS_AUTO_CREATE_USERS: ${MS_AUTO_CREATE_USERS:-true}
+      # Sicherheitsschlüssel/Passkeys: Domain und Herkunft kommen aus PUBLIC_URL; nur bei Bedarf setzen
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
       # LDAP / Active Directory (optional); ohne LDAP_URL keine LDAP-Anmeldung. Siehe docs/anmeldung.md
       # Schlüssel für verschlüsselte Einstellungen (z. B. LDAP-Passwort aus der Oberfläche); leer = aus DATABASE_URL
       SETTINGS_SECRET: ${SETTINGS_SECRET:-}
